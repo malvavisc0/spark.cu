@@ -1257,11 +1257,12 @@ void ContinuousBatchScheduler::scheduler_loop() {
                         break;
                     }
                     slot.desc.kv_pos += 1;
-                    int32_t etok = slot.desc.force_close_think ? think_end_id : out_ptr->extra_tokens[e];
-                    if (!accept_round_token(etok)) {
-                        break;
-                    }
-                    if (etok == think_end_id || slot.desc.force_close_think) {
+                    // Always accept committed extras verbatim. If a guard close fires inside
+                    // this round (think_rep or budget), keep the already-committed extras as
+                    // reasoning/leading tokens and force [/THINK] as the primary token of the
+                    // NEXT round. Injecting [/THINK] mid-round left the remaining committed
+                    // extras as leaked visible content and desynced last_token from [/THINK].
+                    if (!accept_round_token(out_ptr->extra_tokens[e])) {
                         break;
                     }
                 }
