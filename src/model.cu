@@ -707,41 +707,6 @@ __global__ static void mtp_local_window_topk_kernel(
     if (tid == 0) topk_len[t] = topk;
 }
 
-// V8: Unpack compact bit-exact s2_col_s2 -> [E, KG, D_lat] s2_col into reusable 48 MiB prefill scratch!
-// 1 CTA per expert (512 CTAs x 256 threads instead of 196,608 CTAs): reads base once & del4 once per 4 kg!
-__global__ static void unpack_s2_col_s2_to_s2_col_kernel(
-    S2ColS2View s2,
-    uint8_t* __restrict__ dst_s2_col,
-    int E, int D_lat, int KG) {
-
-    const int e = blockIdx.x;
-    if (e >= E) return;
-    const uint8_t* del_e = s2.deltas + static_cast<size_t>(e) * s2.kg4_stride * D_lat;
-    const int32_t* oidx_e = s2.outlier_idx ? (s2.outlier_idx + static_cast<size_t>(e) * D_lat) : nullptr;
-    uint8_t* dst_e = dst_s2_col + static_cast<size_t>(e) * KG * D_lat;
-    const int kg4_n = KG >> 2;
-
-    for (int d = threadIdx.x; d < D_lat; d += blockDim.x) {
-        const uint8_t base_val = __ldg(s2.base + static_cast<size_t>(e) * D_lat + d);
-        if (base_val != 0xFFu) {
-#pragma unroll 4
-            for (int kg4 = 0; kg4 < kg4_n; ++kg4) {
-                const uint8_t del4 = __ldg(del_e + static_cast<size_t>(kg4) * D_lat + d);
-                const int kg0 = kg4 << 2;
-                dst_e[static_cast<size_t>(kg0 + 0) * D_lat + d] = static_cast<uint8_t>(base_val + ((del4 >> 0) & 3u));
-                dst_e[static_cast<size_t>(kg0 + 1) * D_lat + d] = static_cast<uint8_t>(base_val + ((del4 >> 2) & 3u));
-                dst_e[static_cast<size_t>(kg0 + 2) * D_lat + d] = static_cast<uint8_t>(base_val + ((del4 >> 4) & 3u));
-                dst_e[static_cast<size_t>(kg0 + 3) * D_lat + d] = static_cast<uint8_t>(base_val + ((del4 >> 6) & 3u));
-            }
-        } else {
-            for (int kg = 0; kg < KG; ++kg) {
-                dst_e[static_cast<size_t>(kg) * D_lat + d] =
-                    decode_s2_col_s2_byte(base_val, 0u, kg & 3, del_e, s2.outliers, oidx_e, d, D_lat, kg, KG);
-            }
-        }
-    }
-}
-
 // V8: Build causal seq_lens [T] on GPU for Grouped-Slot HMMA DSA Indexer (100% CUDA Graph safe!)
 __global__ static void build_dsa_seq_lens_single_kernel(
     const int32_t* __restrict__ d_pos,
@@ -6526,8 +6491,9 @@ void NemoChonkEngine::run_gdp(int layer_slot, int seq_slot, const __nv_bfloat16*
                 }
             }
             const int M_pad = ((T + 15) & ~15);
+            // run_linear stays on decode/HMMA for M<=64, so fused quantized X is only valid for T>64.
             const bool fuse_wo_mxfp8 = opts_.use_prefill_v8 && !use_fitq_wo &&
-                                       w.wo.dtype == WeightDType::FP8 && T >= 64 &&
+                                       w.wo.dtype == WeightDType::FP8 && T > 64 &&
                                        (M_pad <= max_batch_tokens_) &&
                                        (w.wo.out_dim & 31) == 0 && (w.wo.in_dim & 127) == 0 &&
                                        d_qmma_x_e4m3_ != nullptr && d_qmma_x_sf_T_ != nullptr && d_qmma_w_sf_T_ != nullptr;
@@ -17208,7 +17174,7 @@ void NemoChonkEngine::run_profile_prefill(int T) {
             __nv_bfloat16* y_sub       = d_mix_out_ + static_cast<size_t>(off) * cfg_.dim;
             const int M_pad = ((sub_T + 15) & ~15);
             const bool fuse_wo_mxfp8 = opts_.use_prefill_v8 && opts_.use_gdp_v8 &&
-                                       gw.wo.dtype == WeightDType::FP8 && sub_T >= 64 &&
+                                       gw.wo.dtype == WeightDType::FP8 && sub_T > 64 &&
                                        (M_pad <= max_batch_tokens_) &&
                                        (gw.wo.out_dim & 31) == 0 && (gw.wo.in_dim & 127) == 0 &&
                                        d_qmma_x_e4m3_ != nullptr && d_qmma_x_sf_T_ != nullptr && d_qmma_w_sf_T_ != nullptr;

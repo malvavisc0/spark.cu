@@ -834,7 +834,6 @@ void ContinuousBatchScheduler::scheduler_loop() {
         //    to `tick_budget` (default 4096 tokens) so active C1..C64 decode streams NEVER stall
         //    behind a 32K/128K prefill or a burst of long prompts!
         int32_t prefill_tokens_spent = 0;
-        const bool had_active_before = !active.empty();
 
         // Inform backend of current total load (active + prefilling + waiting) for C9..C64 fast paths
         backend_.set_scheduler_load_hint(

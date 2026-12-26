@@ -81,9 +81,9 @@ __global__ void dflash_pack_tap_bf16_kernel(
 // 2. RMSNorm (FP32 accum, BF16 out) for DFlash2 (D=3072, eps=1e-6)
 // ---------------------------------------------------------------------------
 __global__ void dflash_rmsnorm_bf16_kernel(
-    const __nv_bfloat16* __restrict__ x,
+    const __nv_bfloat16* x,
     const __nv_bfloat16* __restrict__ w,
-    __nv_bfloat16* __restrict__ out,
+    __nv_bfloat16* out,
     int T, int D, float eps) {
 
     const int t = blockIdx.x;
